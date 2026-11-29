@@ -103,10 +103,11 @@ func TestProcessMessage(t *testing.T) {
 			ContentType:  "application/json",
 			DeliveryMode: amqp.Persistent,
 			ReplyTo:      testReplyTo,
+			Priority:     2,
 			Body:         body,
 		}).Return(nil).Times(1)
 
-		c.ProcessMessage(amqp.Delivery{Acknowledger: ack, Body: body, ReplyTo: testReplyTo})
+		c.ProcessMessage(amqp.Delivery{Acknowledger: ack, Body: body, ReplyTo: testReplyTo, Priority: 2})
 		ack.expect(t, "ack")
 	})
 
@@ -191,6 +192,34 @@ func TestProcessTaskDelivery(t *testing.T) {
 		})
 	}
 
+	for _, tc := range []struct {
+		name       string
+		publishErr error
+		want       string
+	}{
+		{name: "answered and acked when the worker panicked", publishErr: nil, want: "ack"},
+		{name: "requeued when the panic cannot be answered", publishErr: errors.New("closed"), want: "requeue"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, s, r := newConsumer(t)
+			ack := &fakeAck{}
+			var done func(error)
+			s.EXPECT().ProcessTask(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_, _ string, _ *messages.TaskQueueMessage, d func(error)) error {
+					done = d
+					return nil
+				})
+			// A task result, not a generic error: the backend reads the status code from it.
+			r.EXPECT().PublishTaskErrorToResponseQueue(
+				constants.QueueMessageTypeTask, "task-id", testReplyTo, pkgerrors.ErrWorkerPanicked,
+			).Return(tc.publishErr)
+
+			c.ProcessTaskDelivery(amqp.Delivery{Acknowledger: ack, Body: taskBody(t, "task-id"), ReplyTo: testReplyTo})
+			done(pkgerrors.ErrWorkerPanicked)
+			ack.expect(t, tc.want)
+		})
+	}
+
 	t.Run("requeued when no worker is free", func(t *testing.T) {
 		c, s, _ := newConsumer(t)
 		ack := &fakeAck{}
@@ -248,7 +277,7 @@ func TestListen_ProcessTaskMessage(t *testing.T) {
 			}
 		}).Return(amqp.Queue{Name: workerQueue}, nil).Times(1)
 
-	mockChannel.EXPECT().QueueDeclare(taskQueue, true, false, false, false, nil).
+	mockChannel.EXPECT().QueueDeclare(taskQueue, true, false, false, false, gomock.AssignableToTypeOf(amqp.Table{})).
 		Return(amqp.Queue{Name: taskQueue}, nil).Times(1)
 
 	// The prefetch limit must be set between the two consumers so that it applies to the task queue only.
@@ -351,7 +380,7 @@ func TestListen_ConsumeErrorPanics(t *testing.T) {
 	mockChannel.EXPECT().QueueDeclare(
 		workerQueue, true, false, false, false, gomock.Any(),
 	).Return(amqp.Queue{Name: workerQueue}, nil).Times(1)
-	mockChannel.EXPECT().QueueDeclare(taskQueue, true, false, false, false, nil).
+	mockChannel.EXPECT().QueueDeclare(taskQueue, true, false, false, false, gomock.AssignableToTypeOf(amqp.Table{})).
 		Return(amqp.Queue{Name: taskQueue}, nil).Times(1)
 	mockChannel.EXPECT().Consume(
 		workerQueue, "", false, false, false, false, nil,
