@@ -73,6 +73,15 @@ func TestPrepareSolutionPackage_Success(t *testing.T) {
 
 	p := packager.NewPackager(mockStorage, mockFileCache)
 
+	// A compile.err left by an unfinished run of the same task must be emptied.
+	staleDir := filepath.Join(constants.TmpDirPath, msgID)
+	if err := os.MkdirAll(staleDir, 0o755); err != nil {
+		t.Fatalf("mkdir failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(staleDir, constants.CompileErrFileName), []byte("old"), 0o644); err != nil {
+		t.Fatalf("write failed: %v", err)
+	}
+
 	cfg, err := p.PrepareSolutionPackage(msg, languages.CPP, msgID)
 	if err != nil {
 		t.Fatalf("PrepareSolutionPackage failed: %v", err)
@@ -134,6 +143,21 @@ func TestPrepareSolutionPackage_NoStorage(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "storage service is not initialized") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestPrepareSolutionPackage_RejectsUnsafeMessageID(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	// No storage or cache calls are expected: the ID is rejected before anything is created.
+	p := packager.NewPackager(mocks.NewMockStorage(ctrl), mocks.NewMockFileCache(ctrl))
+	msg := &messages.TaskQueueMessage{SubmissionFile: messages.FileLocation{Path: testMainCppPath}}
+
+	for _, id := range []string{"", "..", "../escape", "a/b", `a\b`} {
+		if _, err := p.PrepareSolutionPackage(msg, languages.CPP, id); err == nil {
+			t.Errorf("expected message ID %q to be rejected", id)
+		}
 	}
 }
 
