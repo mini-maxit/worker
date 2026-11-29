@@ -192,21 +192,33 @@ func TestProcessTaskDelivery(t *testing.T) {
 		})
 	}
 
-	t.Run("answered and acked when the worker panicked", func(t *testing.T) {
-		c, s, r := newConsumer(t)
-		ack := &fakeAck{}
-		var done func(error)
-		s.EXPECT().ProcessTask(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-			func(_, _ string, _ *messages.TaskQueueMessage, d func(error)) error {
-				done = d
-				return nil
-			})
-		r.EXPECT().PublishErrorToResponseQueue(constants.QueueMessageTypeTask, "task-id", testReplyTo, gomock.Any())
+	for _, tc := range []struct {
+		name       string
+		publishErr error
+		want       string
+	}{
+		{name: "answered and acked when the worker panicked", publishErr: nil, want: "ack"},
+		{name: "requeued when the panic cannot be answered", publishErr: errors.New("closed"), want: "requeue"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, s, r := newConsumer(t)
+			ack := &fakeAck{}
+			var done func(error)
+			s.EXPECT().ProcessTask(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_, _ string, _ *messages.TaskQueueMessage, d func(error)) error {
+					done = d
+					return nil
+				})
+			// A task result, not a generic error: the backend reads the status code from it.
+			r.EXPECT().PublishTaskErrorToResponseQueue(
+				constants.QueueMessageTypeTask, "task-id", testReplyTo, pkgerrors.ErrWorkerPanicked,
+			).Return(tc.publishErr)
 
-		c.ProcessTaskDelivery(amqp.Delivery{Acknowledger: ack, Body: taskBody(t, "task-id"), ReplyTo: testReplyTo})
-		done(pkgerrors.ErrWorkerPanicked)
-		ack.expect(t, "ack")
-	})
+			c.ProcessTaskDelivery(amqp.Delivery{Acknowledger: ack, Body: taskBody(t, "task-id"), ReplyTo: testReplyTo})
+			done(pkgerrors.ErrWorkerPanicked)
+			ack.expect(t, tc.want)
+		})
+	}
 
 	t.Run("requeued when no worker is free", func(t *testing.T) {
 		c, s, _ := newConsumer(t)

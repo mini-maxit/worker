@@ -163,10 +163,9 @@ func (c *consumer) ProcessTaskDelivery(msg amqp.Delivery) {
 
 	err = c.scheduler.ProcessTask(msg.ReplyTo, queueMessage.MessageID, task, func(taskErr error) {
 		if e.Is(taskErr, errors.ErrWorkerPanicked) {
-			// Redelivering would panic again.
-			c.responder.PublishErrorToResponseQueue(queueMessage.Type, queueMessage.MessageID, msg.ReplyTo, taskErr)
-			c.ack(msg)
-			return
+			// Redelivering would panic again, so answer with an internal error instead.
+			taskErr = c.responder.PublishTaskErrorToResponseQueue(
+				queueMessage.Type, queueMessage.MessageID, msg.ReplyTo, taskErr)
 		}
 		if taskErr != nil {
 			c.logger.Errorf("No response published for task %s: %s", queueMessage.MessageID, taskErr)
