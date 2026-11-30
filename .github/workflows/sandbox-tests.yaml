@@ -1,0 +1,28 @@
+name: Sandbox tests
+
+# Checks the limits on solutions on a real Docker daemon, with runtime images built from the branch.
+on:
+  push:
+    paths:
+      - 'internal/docker/**'
+      - 'internal/runtimescript/**'
+      - 'internal/stages/executor/**'
+      - '.github/workflows/sandbox-tests.yaml'
+
+permissions:
+  contents: read
+
+jobs:
+  sandbox:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Run sandbox tests
+        run: go test -tags=integration ./internal/stages/executor/ -run 'OnDocker$' -v -timeout 20m
