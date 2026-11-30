@@ -125,6 +125,12 @@ if (( missing )); then
   exit 1
 fi
 
+# Solutions run under nofork. Where it cannot restrict them, fail the submission instead of blaming each test.
+if ! nofork true; then
+  echo "ERROR: nofork cannot restrict processes on this host" >&2
+  exit 1
+fi
+
 for idx in "${!inputs[@]}"; do
   testno=$((idx+1))
   infile="${inputs[idx]}"
@@ -153,7 +159,7 @@ for idx in "${!inputs[@]}"; do
     start_ns=$(date +%s%N)
     timeout --preserve-status "${tlimit_s}s" \
       /usr/bin/time -q -f "%M" -o "$peak_mem_file" \
-      bash -lc "ulimit -Sv ${mlimit_kb}; ulimit -Hv ${hard_kb}; exec ${RUN_CMD}" \
+      bash -lc "ulimit -Sv ${mlimit_kb}; ulimit -Hv ${hard_kb}; exec nofork ${RUN_CMD}" \
       < "$infile" > "$out" 2> "$err"
     code=$?
     end_ns=$(date +%s%N)
