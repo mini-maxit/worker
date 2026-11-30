@@ -22,47 +22,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Each of the three children stays within the 64 MB per-process limit; together they need 150 MB.
-// The program prints how many of them could hold their memory at the same time.
-const forkingSolution = `
-#include <csignal>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <sys/wait.h>
-#include <unistd.h>
-int main() {
-  pid_t pids[3];
-  for (int i = 0; i < 3; i++) {
-    int fd[2];
-    if (pipe(fd) != 0) return 2;
-    pids[i] = fork();
-    if (pids[i] < 0) return 3;
-    if (pids[i] == 0) {
-      size_t n = 50u << 20;
-      char *p = (char *)malloc(n);
-      if (!p) _exit(1);
-      memset(p, 1, n);
-      if (write(fd[1], p, 1) != 1) _exit(1);
-      pause();
-      _exit(0);
-    }
-    close(fd[1]);
-    char c;
-    if (read(fd[0], &c, 1) < 0) return 4; // 0 means the child died
-    close(fd[0]);
-  }
-  sleep(1);
-  int alive = 0;
-  for (pid_t pid : pids)
-    if (waitpid(pid, nullptr, WNOHANG) == 0) {
-      alive++;
-      kill(pid, SIGKILL);
-    }
-  printf("%d\n", alive);
-}
-`
-
 // Prints the limits the kernel enforces on the container while the tests run.
 const sandboxProbe = `
 #include <fstream>
@@ -104,7 +63,7 @@ func TestMemoryLimitsOnDocker(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
-	buildCppImage(t)
+	buildImage(t, languages.CPP, "17", "cpp")
 	dockerClient, err := docker.NewDockerClient()
 	require.NoError(t, err)
 
@@ -136,22 +95,13 @@ int main() { std::regex r("a+"); std::cout << std::regex_match("aaa", r) << "\n"
 		{"limit above the compile floor", allocating(600), []int64{700 * 1024}, "1", solution.TestCasePassed},
 		{"several test cases", allocating(50), []int64{64 * 1024, 128 * 1024}, "1", solution.TestCasePassed},
 		{"sandbox during tests", sandboxProbe, []int64{64 * 1024}, sandboxLimits, solution.TestCasePassed},
-		{"forking over the limit", forkingSolution, []int64{64 * 1024}, "3", solution.OutputDifference},
 	}
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			dir, testCases := preparePackage(t, c.source, c.memoryKB, c.expected)
 
-			require.NoError(t, exec.NewExecutor(dockerClient, 60).ExecuteCommand(exec.CommandConfig{
-				MessageID:         filepath.Base(dir.PackageDirPath),
-				DirConfig:         dir,
-				LanguageType:      languages.CPP,
-				LanguageVersion:   "17",
-				TestCases:         testCases,
-				SourceFilePath:    dir.UserSolutionPath,
-				RequiresCompiling: true,
-			}))
+			execute(t, dockerClient, languages.CPP, "17", dir, testCases)
 			require.Empty(t, readFile(t, dir.CompileErrFilePath))
 
 			result := verifier.NewVerifier([]string{constants.DefaultVerifierFlags}).
@@ -161,44 +111,50 @@ int main() { std::regex r("a+"); std::cout << std::regex_match("aaa", r) << "\n"
 				t.Logf("test %d: status=%d exit=%d peak=%dKB", i+1, r.StatusCode, r.ExitCode, r.PeakMem)
 				assert.Equal(t, c.want, r.StatusCode)
 			}
-			if c.name == "forking over the limit" {
-				t.Logf("children holding memory at once: %s", readFile(t, filepath.Join(dir.UserOutputDirPath, "1.out")))
-			}
 		})
 	}
 
 	t.Run("compilation error", func(t *testing.T) {
 		dir, testCases := preparePackage(t, `int main() { return missing; }`, []int64{64 * 1024}, "")
 
-		require.NoError(t, exec.NewExecutor(dockerClient, 60).ExecuteCommand(exec.CommandConfig{
-			MessageID:         filepath.Base(dir.PackageDirPath),
-			DirConfig:         dir,
-			LanguageType:      languages.CPP,
-			LanguageVersion:   "17",
-			TestCases:         testCases,
-			SourceFilePath:    dir.UserSolutionPath,
-			RequiresCompiling: true,
-		}))
+		execute(t, dockerClient, languages.CPP, "17", dir, testCases)
 
 		assert.Contains(t, readFile(t, dir.CompileErrFilePath), "missing")
 		assert.NoFileExists(t, filepath.Join(dir.UserExecResultDirPath, "1."+constants.ExecutionResultFileExt))
 	})
 }
 
-// buildCppImage builds the runtime image from this checkout: a changed script has no published image yet.
-func buildCppImage(t *testing.T) {
+func execute(t *testing.T, dockerClient docker.DockerClient, language languages.LanguageType, version string,
+	dir *packager.TaskDirConfig, testCases []messages.TestCase,
+) {
 	t.Helper()
-	image, err := languages.CPP.GetDockerImage("17")
+	require.NoError(t, exec.NewExecutor(dockerClient, 60).ExecuteCommand(exec.CommandConfig{
+		MessageID:         filepath.Base(dir.PackageDirPath),
+		DirConfig:         dir,
+		LanguageType:      language,
+		LanguageVersion:   version,
+		TestCases:         testCases,
+		SourceFilePath:    dir.UserSolutionPath,
+		RequiresCompiling: !language.IsScriptingLanguage(),
+	}))
+}
+
+// buildImage builds a runtime image from this checkout: changed sources have no published image yet.
+func buildImage(t *testing.T, language languages.LanguageType, version, folder string, buildArgs ...string) {
+	t.Helper()
+	image, err := language.GetDockerImage(version)
 	require.NoError(t, err)
 
 	buildDir := t.TempDir()
 	for name, src := range map[string]string{
-		"Dockerfile":   "cpp/Dockerfile",
+		"Dockerfile":   folder + "/Dockerfile",
 		"run_tests.sh": "../../runtimescript/run_tests.sh",
+		"nofork.c":     "../../runtimescript/nofork/nofork.c",
 	} {
 		require.NoError(t, os.WriteFile(filepath.Join(buildDir, name), []byte(readFile(t, src)), 0o644))
 	}
-	out, err := osexec.CommandContext(t.Context(), "docker", "build", "-t", image, buildDir).CombinedOutput()
+	args := append([]string{"build", "-t", image}, buildArgs...)
+	out, err := osexec.CommandContext(t.Context(), "docker", append(args, buildDir)...).CombinedOutput()
 	require.NoError(t, err, string(out))
 }
 

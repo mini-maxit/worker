@@ -429,15 +429,22 @@ The `status_code` field in the `test_results` array indicates the status of indi
 
 Submissions run in the `ghcr.io/mini-maxit/runtime-*` images. The worker pulls them at startup, again every 6 hours, and removes the copies it replaced.
 
-- Images are tagged `script-<hash of internal/runtimescript/run_tests.sh>`, so a worker only runs images built with its own script. Only the current script is rebuilt, so a worker that is behind gets no more fixes.
-- `runtime-images.yaml` publishes them from `master` when the script or a Dockerfile changes, and weekly for security fixes. Other branches only publish `sha-<commit>` tags.
-- After changing the script, wait for that workflow to finish before deploying the new worker.
+- Images are tagged `script-<hash of run_tests.sh and nofork/nofork.c in internal/runtimescript>`, so a worker only runs images built with its own copies. Only the current tag is rebuilt, so a worker that is behind gets no more fixes.
+- `runtime-images.yaml` publishes them from `master` when one of those files or a Dockerfile changes, and weekly for security fixes. Other branches only publish `sha-<commit>` tags.
+- After changing one of those files, wait for that workflow to finish before deploying the new worker.
 - To try an unpublished script locally, build the image under the tag the worker will ask for:
 
 ```bash
-cp internal/runtimescript/run_tests.sh internal/stages/executor/cpp/
-docker build -t "ghcr.io/mini-maxit/runtime-cpp:script-$(shasum -a 256 internal/runtimescript/run_tests.sh | cut -c1-12)" internal/stages/executor/cpp
+cp internal/runtimescript/run_tests.sh internal/runtimescript/nofork/nofork.c internal/stages/executor/cpp/
+tag="script-$(cat internal/runtimescript/run_tests.sh internal/runtimescript/nofork/nofork.c | shasum -a 256 | cut -c1-12)"
+docker build -t "ghcr.io/mini-maxit/runtime-cpp:$tag" internal/stages/executor/cpp
 ```
+
+### Solutions run as a single process
+
+Solutions can start threads but not processes: `fork`, `system()`, `subprocess` and `multiprocessing` fail. This keeps the per-process memory limit (`ulimit -v`) a limit on the whole solution.
+
+The Docker host needs Linux 5.13 or later with Landlock enabled (`landlock` listed in `/sys/kernel/security/lsm`), otherwise every submission fails. From Linux 6.12 solutions also cannot signal the test script.
 
 ### Memory sizing
 
