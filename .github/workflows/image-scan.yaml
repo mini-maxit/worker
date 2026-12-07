@@ -17,12 +17,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image:
-          - runtime-cpp
-          - runtime-python-3.12
-          - runtime-python-3.11
-          - runtime-python-3.10
-          - worker
+        # Scan only what the triggering workflow published: the other workflow may still be rebuilding its images.
+        # A manual run scans everything.
+        image: >-
+          ${{ fromJSON(
+            github.event.workflow_run.name == 'Docker Build and Publish' && '["worker"]' ||
+            github.event.workflow_run.name == 'Runtime Images' && '["runtime-cpp", "runtime-python-3.12", "runtime-python-3.11", "runtime-python-3.10"]' ||
+            '["runtime-cpp", "runtime-python-3.12", "runtime-python-3.11", "runtime-python-3.10", "worker"]'
+          ) }}
     steps:
       - name: Trivy scan ghcr.io/mini-maxit/${{ matrix.image }}:latest
         run: |
