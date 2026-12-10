@@ -37,7 +37,13 @@ echo ""
 echo "[*] Starting required services (RabbitMQ, File Storage, Worker)..."
 cd "$SCRIPT_DIR"
 
-docker-compose up -d
+# The e2e override builds the worker with -cover and writes coverage data to ./coverage-e2e.
+COMPOSE="docker compose -f docker-compose.yaml -f docker-compose.e2e.yml"
+COVER_DIR="$SCRIPT_DIR/coverage-e2e"
+rm -rf "$COVER_DIR" coverage-e2e.txt
+mkdir -p "$COVER_DIR"
+
+$COMPOSE up -d --build
 
 # Wait for RabbitMQ to be ready
 echo "[*] Waiting for RabbitMQ to be ready..."
@@ -47,7 +53,7 @@ until docker exec rabbitmq rabbitmqctl status &>/dev/null; do
     attempt=$((attempt + 1))
     if [ $attempt -ge $max_attempts ]; then
         echo "[ERROR] RabbitMQ failed to start after $max_attempts attempts"
-        docker-compose down
+        $COMPOSE down
         exit 1
     fi
     echo "Waiting for RabbitMQ... (attempt $attempt/$max_attempts)"
@@ -60,11 +66,11 @@ echo ""
 # Wait for file storage to be ready
 echo "[*] Waiting for file storage to be ready..."
 attempt=0
-until curl -s http://localhost:8888/health &>/dev/null || curl -s http://localhost:8888/ &>/dev/null; do
+until curl -s http://localhost:8081/ &>/dev/null; do
     attempt=$((attempt + 1))
     if [ $attempt -ge $max_attempts ]; then
         echo "[ERROR] File storage failed to start after $max_attempts attempts"
-        docker-compose down
+        $COMPOSE down
         exit 1
     fi
     echo "Waiting for file storage... (attempt $attempt/$max_attempts)"
@@ -106,9 +112,21 @@ else
     echo "[ERROR] End-to-end tests failed with exit code $EXIT_CODE"
 fi
 
+# Stop the worker with SIGTERM so it exits cleanly and writes its coverage data.
+echo ""
+echo "[*] Stopping worker and collecting coverage..."
+$COMPOSE stop go_app
+if [ -n "$(ls -A "$COVER_DIR" 2>/dev/null)" ]; then
+    go tool covdata percent -i="$COVER_DIR"
+    go tool covdata textfmt -i="$COVER_DIR" -o coverage-e2e.txt
+    echo "[OK] Coverage profile written to coverage-e2e.txt"
+else
+    echo "[WARN] No coverage data was written by the worker"
+fi
+
 # Cleanup: Stop all containers
 echo ""
 echo "[*] Stopping all containers..."
-docker-compose down
+$COMPOSE down
 
 exit $EXIT_CODE

@@ -1,0 +1,22 @@
+# Overrides for run_e2e_tests.sh: docker compose -f docker-compose.yaml -f docker-compose.e2e.yml
+services:
+  rabbitmq:
+    # No named data volume, so each run starts with a clean broker.
+    volumes: !reset []
+    # On Docker Desktop the first boot on a new data dir can fail reading .erlang.cookie (eacces);
+    # a restart on the same dir comes up fine.
+    restart: on-failure
+  go_app:
+    build:
+      args:
+        COVER: "true"
+    environment:
+      - GOCOVERDIR=/coverage
+    volumes:
+      - ./coverage-e2e:/coverage
+    # Time to exit cleanly on SIGTERM, which is when coverage data is written.
+    stop_grace_period: 30s
+  file-storage:
+    # The tests create buckets and upload files, which only the internal server accepts.
+    ports:
+      - "8081:8081"

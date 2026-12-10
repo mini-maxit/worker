@@ -11,7 +11,10 @@ RUN go mod download
 
 COPY . .
 
-RUN CGO_ENABLED=0 GOOS=linux go build -o /worker-service ./cmd/main.go
+# COVER=true builds a coverage-instrumented binary (used by the e2e tests; data goes to $GOCOVERDIR).
+ARG COVER=false
+RUN if [ "$COVER" = "true" ]; then COVER_FLAGS="-cover -coverpkg=./..."; fi; \
+    CGO_ENABLED=0 GOOS=linux go build $COVER_FLAGS -o /worker-service ./cmd
 
 FROM debian:trixie-slim
 

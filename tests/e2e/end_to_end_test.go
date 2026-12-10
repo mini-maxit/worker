@@ -25,12 +25,21 @@ import (
 
 const (
 	testRabbitMQURL   = "amqp://guest:guest@localhost:5672/"
-	fileStorageURL    = "http://localhost:8888"
 	testBucket        = "e2e-test"
 	workerQueueName   = "worker_queue"
 	responseQueueName = "response_queue"
 	messageTimeout    = 120 * time.Second
 )
+
+// fileStorageURL is file-storage's internal server: the public one (8888) only serves signed GETs.
+var fileStorageURL = envOr("E2E_FILE_STORAGE_URL", "http://localhost:8081")
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
 
 // Helper functions for file storage operations
 func uploadToFileStorage(t *testing.T, bucket, path, content string) {
@@ -663,7 +672,7 @@ func runE2ETest(t *testing.T, tc e2eTestCase) {
 		fmt.Sprintf("%s-%d", responseQueueName, time.Now().UnixNano()),
 		false, // durable
 		true,  // autoDelete
-		false, // exclusive
+		true,  // exclusive: RabbitMQ 4 rejects transient non-exclusive queues
 		false, // noWait
 		nil,   // args
 	)
