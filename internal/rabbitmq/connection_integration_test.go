@@ -90,7 +90,7 @@ func TestChannelOperations_QueueDeclare(t *testing.T) {
 	args := make(amqp.Table)
 	args["x-max-priority"] = constants.RabbitMQMaxPriority
 
-	queue, err := channel.QueueDeclare(queueName, false, true, false, false, args)
+	queue, err := channel.QueueDeclare(queueName, false, true, true, false, args)
 	if err != nil {
 		t.Fatalf("failed to declare queue: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestChannelOperations_PublishAndConsume(t *testing.T) {
 	queueName := "test_pubsub_" + time.Now().Format("20060102150405")
 
 	// Declare queue
-	queue, err := channel.QueueDeclare(queueName, false, true, false, false, nil)
+	queue, err := channel.QueueDeclare(queueName, false, true, true, false, nil)
 	if err != nil {
 		t.Fatalf("failed to declare queue: %v", err)
 	}
