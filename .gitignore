@@ -16,7 +16,7 @@
 
 
 
-# e2e coverage data (tests/e2e/run_e2e_tests.sh)
+# e2e coverage data (tests/run.sh e2e)
 coverage-e2e/
 coverage-e2e.txt
 

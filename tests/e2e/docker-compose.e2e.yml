@@ -1,4 +1,4 @@
-# Overrides for tests/e2e/run_e2e_tests.sh, run from the repo root:
+# Overrides for `tests/run.sh e2e`, run from the repo root:
 #   docker compose -f docker-compose.yaml -f tests/e2e/docker-compose.e2e.yml
 # Relative paths (./coverage-e2e) resolve from the repo root.
 services:
