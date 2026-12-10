@@ -5,9 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/mini-maxit/worker/internal/storage"
+	"github.com/mini-maxit/worker/pkg/constants"
 	"github.com/mini-maxit/worker/pkg/messages"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -399,45 +399,38 @@ func TestFileCache_SpecialCharactersInPath(t *testing.T) {
 }
 
 func TestFileCache_EvictionWhenFull(t *testing.T) {
-	cachedir := t.TempDir()
-	cache := storage.NewFileCache(cachedir)
+	cache := storage.NewFileCache(t.TempDir())
+	require.NoError(t, cache.InitCache())
+	src := createTestFile(t, "content")
+	defer os.Remove(src)
 
-	err := cache.InitCache()
-	require.NoError(t, err)
-
-	// Override CacheMaxEntries for testing - cache only 5 files
-	maxEntries := 5
-
-	// Create and cache files up to the limit
-	files := make([]messages.FileLocation, maxEntries+2)
-	for i := range maxEntries + 2 {
-		files[i] = messages.FileLocation{
-			Bucket: testBucketName,
-			Path:   fmt.Sprintf("test/file%d.txt", i),
-		}
-
-		content := fmt.Sprintf("content %d", i)
-		testFile := createTestFile(t, content)
-		defer os.Remove(testFile)
-
-		err := cache.CacheFile(files[i], testFile)
-		require.NoError(t, err)
-
-		// Small delay to ensure different CachedAt times
-		time.Sleep(1 * time.Millisecond)
+	loc := func(i int) messages.FileLocation {
+		return messages.FileLocation{Bucket: testBucketName, Path: fmt.Sprintf("test/file%d.txt", i)}
 	}
 
-	// Since we added maxEntries+2 files, oldest entries should be evicted
-	// Files 0 and 1 should be evicted (oldest two)
-	_, _, err = cache.GetCachedFile(files[0])
+	// Fill the cache exactly to its limit, then add one more to force an eviction.
+	for i := range constants.CacheMaxEntries {
+		require.NoError(t, cache.CacheFile(loc(i), src))
+	}
+	oldestPath, found, err := cache.GetCachedFile(loc(0))
 	require.NoError(t, err)
-	// File 0 might be evicted depending on implementation
-	// But at least some files should still be cached
+	require.True(t, found, "cache must hold CacheMaxEntries entries before eviction")
 
-	// Most recent files should still be cached
-	lastIdx := maxEntries + 1
-	cachedPath, found, err := cache.GetCachedFile(files[lastIdx])
+	require.NoError(t, cache.CacheFile(loc(constants.CacheMaxEntries), src))
+
+	_, found, err = cache.GetCachedFile(loc(0))
 	require.NoError(t, err)
-	assert.True(t, found, "Most recent file should still be cached")
-	assert.NotEmpty(t, cachedPath)
+	assert.False(t, found, "oldest entry should be evicted")
+	assert.NoFileExists(t, oldestPath, "evicted file should be removed from disk")
+
+	for _, i := range []int{1, constants.CacheMaxEntries} {
+		_, found, err = cache.GetCachedFile(loc(i))
+		require.NoError(t, err)
+		assert.True(t, found, "entry %d should still be cached", i)
+	}
+
+	// Re-caching an existing key must not evict anything.
+	require.NoError(t, cache.CacheFile(loc(1), src))
+	_, found, _ = cache.GetCachedFile(loc(2))
+	assert.True(t, found, "re-caching an existing key should not evict")
 }
