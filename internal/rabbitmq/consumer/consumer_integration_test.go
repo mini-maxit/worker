@@ -50,7 +50,7 @@ func TestConsumer_ProcessHandshakeMessage(t *testing.T) {
 
 	// Create a response queue
 	responseQueueName := "test_response_handshake_" + time.Now().Format("20060102150405")
-	responseQueue, err := channel.QueueDeclare(responseQueueName, false, true, false, false, nil)
+	responseQueue, err := channel.QueueDeclare(responseQueueName, false, true, true, false, nil)
 	if err != nil {
 		t.Fatalf("failed to declare response queue: %v", err)
 	}

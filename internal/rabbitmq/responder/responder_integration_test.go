@@ -86,7 +86,7 @@ func TestResponder_Publish(t *testing.T) {
 	// Create a test queue
 	channel := rabbitmq.NewRabbitMQChannel(conn)
 	queueName := "test_publish_" + time.Now().Format("20060102150405")
-	queue, err := channel.QueueDeclare(queueName, false, true, false, false, nil)
+	queue, err := channel.QueueDeclare(queueName, false, true, true, false, nil)
 	if err != nil {
 		t.Fatalf("failed to declare queue: %v", err)
 	}
@@ -136,7 +136,7 @@ func TestResponder_PublishMultiple(t *testing.T) {
 	// Create a test queue
 	channel := rabbitmq.NewRabbitMQChannel(conn)
 	queueName := "test_publish_multi_" + time.Now().Format("20060102150405")
-	queue, err := channel.QueueDeclare(queueName, false, true, false, false, nil)
+	queue, err := channel.QueueDeclare(queueName, false, true, true, false, nil)
 	if err != nil {
 		t.Fatalf("failed to declare queue: %v", err)
 	}
@@ -191,7 +191,7 @@ func TestResponder_PublishErrorToResponseQueue(t *testing.T) {
 	// Create a test response queue
 	channel := rabbitmq.NewRabbitMQChannel(conn)
 	queueName := "test_error_response_" + time.Now().Format("20060102150405")
-	queue, err := channel.QueueDeclare(queueName, false, true, false, false, nil)
+	queue, err := channel.QueueDeclare(queueName, false, true, true, false, nil)
 	if err != nil {
 		t.Fatalf("failed to declare queue: %v", err)
 	}
@@ -259,7 +259,7 @@ func TestResponder_PublishSuccessHandshakeRespond(t *testing.T) {
 	// Create a test response queue
 	channel := rabbitmq.NewRabbitMQChannel(conn)
 	queueName := "test_handshake_" + time.Now().Format("20060102150405")
-	queue, err := channel.QueueDeclare(queueName, false, true, false, false, nil)
+	queue, err := channel.QueueDeclare(queueName, false, true, true, false, nil)
 	if err != nil {
 		t.Fatalf("failed to declare queue: %v", err)
 	}
@@ -338,7 +338,7 @@ func TestResponder_PublishSuccessStatusRespond(t *testing.T) {
 	// Create a test response queue
 	channel := rabbitmq.NewRabbitMQChannel(conn)
 	queueName := "test_status_" + time.Now().Format("20060102150405")
-	queue, err := channel.QueueDeclare(queueName, false, true, false, false, nil)
+	queue, err := channel.QueueDeclare(queueName, false, true, true, false, nil)
 	if err != nil {
 		t.Fatalf("failed to declare queue: %v", err)
 	}
@@ -418,7 +418,7 @@ func TestResponder_PublishPayloadTaskRespond(t *testing.T) {
 	// Create a test response queue
 	channel := rabbitmq.NewRabbitMQChannel(conn)
 	queueName := "test_task_result_" + time.Now().Format("20060102150405")
-	queue, err := channel.QueueDeclare(queueName, false, true, false, false, nil)
+	queue, err := channel.QueueDeclare(queueName, false, true, true, false, nil)
 	if err != nil {
 		t.Fatalf("failed to declare queue: %v", err)
 	}
@@ -559,7 +559,7 @@ func TestResponder_ConcurrentPublish(t *testing.T) {
 	// Create a test queue
 	channel := rabbitmq.NewRabbitMQChannel(conn)
 	queueName := "test_concurrent_" + time.Now().Format("20060102150405")
-	queue, err := channel.QueueDeclare(queueName, false, true, false, false, nil)
+	queue, err := channel.QueueDeclare(queueName, false, true, true, false, nil)
 	if err != nil {
 		t.Fatalf("failed to declare queue: %v", err)
 	}

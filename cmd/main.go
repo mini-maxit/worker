@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/mini-maxit/worker/internal/config"
@@ -45,8 +47,23 @@ func main() {
 	// Connect to RabbitMQ
 	conn := rabbitmq.NewRabbitMqConnection(config)
 	defer func() {
-		err := conn.Close()
-		if err != nil {
+		if conn.IsClosed() {
+			return
+		}
+		if err := conn.Close(); err != nil {
+			logger.Error("Failed to close RabbitMQ connection", err)
+		}
+	}()
+
+	// On SIGINT/SIGTERM close the connection: that ends Listen and lets main return normally,
+	// which runs the deferred cleanup (and is when a -cover build writes its coverage data).
+	// Unacked in-flight tasks are requeued by RabbitMQ.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		logger.Info("Shutdown signal received, closing RabbitMQ connection")
+		if err := conn.Close(); err != nil {
 			logger.Error("Failed to close RabbitMQ connection", err)
 		}
 	}()
@@ -72,6 +89,7 @@ func main() {
 	consumer := consumer.NewConsumer(
 		workerChannel, config.ConsumeQueueName, config.MaxWorkers, scheduler, responder)
 
-	// Start listening for messages
+	// Start listening for messages; returns once the connection is closed.
 	consumer.Listen()
+	logger.Info("Worker stopped")
 }
