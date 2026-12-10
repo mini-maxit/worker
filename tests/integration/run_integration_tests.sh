@@ -8,6 +8,9 @@ TEST_SUITES=(
 )
 
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
+# Run from the repo root: the test suites above are relative to it.
+ROOT_DIR="$( cd "$SCRIPT_DIR/../.." && pwd )"
+COMPOSE=(docker-compose -f "$SCRIPT_DIR/docker-compose.test.yml")
 
 # Detect platform and configure DOCKER_HOST if needed
 if [[ "$OSTYPE" == "darwin"* ]]; then
@@ -40,9 +43,9 @@ echo ""
 
 # Start RabbitMQ container
 echo "[*] Starting RabbitMQ container..."
-cd "$SCRIPT_DIR"
+cd "$ROOT_DIR"
 
-docker-compose -f docker-compose.test.yml up -d rabbitmq
+"${COMPOSE[@]}" up -d rabbitmq
 
 # Wait for RabbitMQ to be ready
 echo "[*] Waiting for RabbitMQ to be ready..."
@@ -52,7 +55,7 @@ until docker exec rabbitmq rabbitmqctl status &>/dev/null; do
     attempt=$((attempt + 1))
     if [ $attempt -ge $max_attempts ]; then
         echo "[ERROR] RabbitMQ failed to start after $max_attempts attempts"
-        docker-compose -f docker-compose.test.yml down
+        "${COMPOSE[@]}" down -v
         exit 1
     fi
     echo "Waiting for RabbitMQ... (attempt $attempt/$max_attempts)"
@@ -99,6 +102,6 @@ fi
 # Cleanup: Stop RabbitMQ container
 echo ""
 echo "[*] Stopping RabbitMQ container..."
-docker-compose -f docker-compose.test.yml down
+"${COMPOSE[@]}" down -v
 
 exit $EXIT_CODE

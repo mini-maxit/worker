@@ -1,0 +1,14 @@
+# RabbitMQ for tests/integration/run_integration_tests.sh.
+services:
+  rabbitmq:
+    image: rabbitmq:4.4.0-management
+    container_name: rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    # Anonymous volume: each run starts with a clean broker; `down -v` removes it.
+    volumes:
+      - /var/lib/rabbitmq
+    # On Docker Desktop the first boot on a new data dir can fail reading .erlang.cookie (eacces);
+    # a restart on the same dir comes up fine.
+    restart: on-failure

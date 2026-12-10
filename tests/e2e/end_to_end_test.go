@@ -604,8 +604,10 @@ print(a + b)`,
 		expectedOutputFiles: map[string]string{
 			"1": "8\n",
 		},
-		timeLimitMs:    2000,
-		memoryLimitKB:  10240, // 10MB limit
+		timeLimitMs: 2000,
+		// 64MB: enough for the interpreter to start on any arch (10MB was not on amd64),
+		// well under the ~200MB the list needs.
+		memoryLimitKB:  65536,
 		expectedStatus: solution.TestFailed,
 		expectedTestResults: map[int]solution.TestCaseStatus{
 			1: solution.MemoryLimitExceeded,
