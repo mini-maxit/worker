@@ -1,8 +1,12 @@
-# Overrides for run_e2e_tests.sh: docker compose -f docker-compose.yaml -f docker-compose.e2e.yml
+# Overrides for tests/e2e/run_e2e_tests.sh, run from the repo root:
+#   docker compose -f docker-compose.yaml -f tests/e2e/docker-compose.e2e.yml
+# Relative paths (./coverage-e2e) resolve from the repo root.
 services:
   rabbitmq:
-    # No named data volume, so each run starts with a clean broker.
-    volumes: !reset []
+    # Anonymous volume in place of the named one (same target), so each run starts with a clean
+    # broker; `down -v` removes it.
+    volumes:
+      - /var/lib/rabbitmq
     # On Docker Desktop the first boot on a new data dir can fail reading .erlang.cookie (eacces);
     # a restart on the same dir comes up fine.
     restart: on-failure

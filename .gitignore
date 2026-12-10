@@ -10,15 +10,13 @@
 
 # Test binary, built with `go test -c`
 *.test
-!Dockerfile.test
 
 # Output of the go coverage tool, specifically when used with LiteIDE
 *.out
-!./tests/mock_files/Task/outputs/1.out
 
 
 
-# e2e coverage data (run_e2e_tests.sh)
+# e2e coverage data (tests/e2e/run_e2e_tests.sh)
 coverage-e2e/
 coverage-e2e.txt
 

@@ -35,7 +35,7 @@ jobs:
           docker build -t "ghcr.io/mini-maxit/runtime-python-3.11:$TAG" --build-arg PYTHON_VERSION=3.11 internal/stages/executor/python
 
       - name: Run e2e tests
-        run: ./run_e2e_tests.sh
+        run: ./tests/e2e/run_e2e_tests.sh
 
       - name: Upload coverage to Codecov
         if: always() && hashFiles('coverage-e2e.txt') != ''

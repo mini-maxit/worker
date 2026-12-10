@@ -3,6 +3,8 @@
 set -e
 
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
+# Run from the repo root: compose resolves relative paths from the first -f file (docker-compose.yaml).
+ROOT_DIR="$( cd "$SCRIPT_DIR/../.." && pwd )"
 
 # Detect platform and configure DOCKER_HOST if needed
 if [[ "$OSTYPE" == "darwin"* ]]; then
@@ -35,11 +37,11 @@ echo ""
 
 # Start required services
 echo "[*] Starting required services (RabbitMQ, File Storage, Worker)..."
-cd "$SCRIPT_DIR"
+cd "$ROOT_DIR"
 
 # The e2e override builds the worker with -cover and writes coverage data to ./coverage-e2e.
-COMPOSE="docker compose -f docker-compose.yaml -f docker-compose.e2e.yml"
-COVER_DIR="$SCRIPT_DIR/coverage-e2e"
+COMPOSE="docker compose -f docker-compose.yaml -f tests/e2e/docker-compose.e2e.yml"
+COVER_DIR="$ROOT_DIR/coverage-e2e"
 rm -rf "$COVER_DIR" coverage-e2e.txt
 mkdir -p "$COVER_DIR"
 
@@ -53,7 +55,7 @@ until docker exec rabbitmq rabbitmqctl status &>/dev/null; do
     attempt=$((attempt + 1))
     if [ $attempt -ge $max_attempts ]; then
         echo "[ERROR] RabbitMQ failed to start after $max_attempts attempts"
-        $COMPOSE down
+        $COMPOSE down -v
         exit 1
     fi
     echo "Waiting for RabbitMQ... (attempt $attempt/$max_attempts)"
@@ -70,7 +72,7 @@ until curl -s http://localhost:8081/ &>/dev/null; do
     attempt=$((attempt + 1))
     if [ $attempt -ge $max_attempts ]; then
         echo "[ERROR] File storage failed to start after $max_attempts attempts"
-        $COMPOSE down
+        $COMPOSE down -v
         exit 1
     fi
     echo "Waiting for file storage... (attempt $attempt/$max_attempts)"
@@ -127,6 +129,6 @@ fi
 # Cleanup: Stop all containers
 echo ""
 echo "[*] Stopping all containers..."
-$COMPOSE down
+$COMPOSE down -v
 
 exit $EXIT_CODE
