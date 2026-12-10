@@ -1,0 +1,123 @@
+name: Tests and coverage
+
+# Unit, integration and e2e tests, then one merged coverage upload per commit, so Codecov
+# gets the same complete report for PRs as for master.
+on:
+  push:
+    branches: ['master']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-integration:
+    name: Unit and integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      rabbitmq:
+        image: rabbitmq:4.4-management
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd="rabbitmq-diagnostics -q ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # covermode=set everywhere: the e2e -cover build uses it, and profiles must share a mode to merge.
+      - name: Unit tests
+        run: go test -covermode=set -coverprofile=coverage-unit.txt ./...
+
+      - name: Integration tests
+        env:
+          DOCKER_HOST: unix:///var/run/docker.sock
+        run: go test -tags=integration -covermode=set -coverprofile=coverage-integration.txt ./...
+
+      - name: Save coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-unit-integration
+          path: |
+            coverage-unit.txt
+            coverage-integration.txt
+
+  e2e:
+    name: E2E tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # Build from this checkout so a changed runtime script works before its images are published.
+      - name: Build runtime images
+        run: |
+          # Must match runtimescript.ImageTag().
+          TAG="script-$(cat internal/runtimescript/run_tests.sh internal/runtimescript/nofork/nofork.c | sha256sum | cut -c1-12)"
+          for folder in cpp python; do
+            cp internal/runtimescript/run_tests.sh internal/runtimescript/nofork/nofork.c "internal/stages/executor/$folder/"
+          done
+          docker build -t "ghcr.io/mini-maxit/runtime-cpp:$TAG" internal/stages/executor/cpp
+          docker build -t "ghcr.io/mini-maxit/runtime-python-3.11:$TAG" --build-arg PYTHON_VERSION=3.11 internal/stages/executor/python
+
+      - name: E2E tests
+        run: ./tests/run.sh e2e
+
+      - name: Save coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-e2e
+          path: coverage-e2e.txt
+          if-no-files-found: error
+
+  coverage:
+    name: Upload coverage
+    # Only after both test jobs pass: a partial report would show a false coverage drop.
+    needs: [unit-integration, e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Download coverage
+        uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-*
+          merge-multiple: true
+
+      - name: Merge coverage
+        run: |
+          go install github.com/wadey/gocovmerge@latest
+          gocovmerge coverage-unit.txt coverage-integration.txt coverage-e2e.txt > coverage.txt
+
+      - name: Upload to Codecov
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage.txt
+          # Fork PRs get no token; only master must fail on a broken upload.
+          fail_ci_if_error: ${{ github.event_name == 'push' }}
