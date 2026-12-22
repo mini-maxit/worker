@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/mini-maxit/worker/internal/logger"
@@ -37,6 +38,7 @@ type fileCache struct {
 	logger       *zap.SugaredLogger
 	cacheDirPath string
 	ttl          time.Duration
+	mu           sync.Mutex // guards metadata; all workers share one cache
 	metadata     *CacheMetadata
 }
 
@@ -64,6 +66,9 @@ func (c *fileCache) InitCache() error {
 }
 
 func (c *fileCache) GetCachedFile(fileLocation messages.FileLocation) (string, bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	key := c.generateKey(fileLocation)
 	entry, exists := c.metadata.Entries[key]
 
@@ -97,6 +102,22 @@ func (c *fileCache) CacheFile(fileLocation messages.FileLocation, sourcePath str
 		return fmt.Errorf("failed to create cache directory: %w", err)
 	}
 
+	cacheFilePath := filepath.Join(c.cacheDirPath, c.generateCacheFileName(fileLocation))
+
+	// Copy next to the final path and rename, so another worker never copies a half-written file.
+	tempFile, err := os.CreateTemp(c.cacheDirPath, "incoming-*")
+	if err != nil {
+		return fmt.Errorf("failed to create cache file: %w", err)
+	}
+	tempFile.Close()
+	defer os.Remove(tempFile.Name()) // a no-op once the file is renamed
+	if err := utils.CopyFile(sourcePath, tempFile.Name()); err != nil {
+		return fmt.Errorf("failed to copy file to cache: %w", err)
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	// Evict oldest entries if cache is full and this is a new entry
 	if _, exists := c.metadata.Entries[key]; !exists {
 		if len(c.metadata.Entries) >= constants.CacheMaxEntries {
@@ -104,13 +125,8 @@ func (c *fileCache) CacheFile(fileLocation messages.FileLocation, sourcePath str
 		}
 	}
 
-	// Generate a unique cache file path.
-	cacheFileName := c.generateCacheFileName(fileLocation)
-	cacheFilePath := filepath.Join(c.cacheDirPath, cacheFileName)
-
-	// Copy the file to cache.
-	if err := utils.CopyFile(sourcePath, cacheFilePath); err != nil {
-		return fmt.Errorf("failed to copy file to cache: %w", err)
+	if err := os.Rename(tempFile.Name(), cacheFilePath); err != nil {
+		return fmt.Errorf("failed to store file in cache: %w", err)
 	}
 
 	// Update metadata.
@@ -127,6 +143,9 @@ func (c *fileCache) CacheFile(fileLocation messages.FileLocation, sourcePath str
 
 // CleanExpiredCache removes expired cache entries and orphaned files.
 func (c *fileCache) CleanExpiredCache() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	now := time.Now()
 	toDelete := []string{}
 
@@ -150,6 +169,7 @@ func (c *fileCache) CleanExpiredCache() error {
 	return nil
 }
 
+// evictOldestEntry must be called with mu held.
 func (c *fileCache) evictOldestEntry() {
 	if len(c.metadata.Entries) == 0 {
 		return
