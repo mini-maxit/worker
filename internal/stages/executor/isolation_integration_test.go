@@ -36,7 +36,7 @@ int main() {
   bool changed = writes("userExecResults/1.res") | writes("userOutputs/1.out") | writes("new") |
                  (unlink("userExecResults/1.res") == 0) | (rename("userOutputs/1.out", "userOutputs/x") == 0) |
                  (truncate("userOutputs/1.out", 0) == 0) | (mkdir("/tmp/dir", 0755) == 0) |
-                 (symlink("/etc/passwd", "link") == 0);
+                 (symlink("/etc/passwd", "link") == 0) | (fcntl(3, F_GETFD) != -1);
   FILE *null = fopen("/dev/null", "w"), *out = fopen("/dev/stdout", "w");
   if (!null || !out) return 4;
   fputs(changed ? "changed" : "protected", out);
@@ -51,6 +51,19 @@ int main() {
   setsid();
   volatile int x = 0;
   for (;;) x = x + 1;
+}
+`
+
+// Also takes every process slot, so the test script cannot start anything while it runs.
+const cppFillsProcessLimit = `
+#include <csignal>
+#include <thread>
+#include <unistd.h>
+int main() {
+  setsid();
+  for (;;) {
+    try { std::thread([] { for (;;) pause(); }).detach(); } catch (...) {}
+  }
 }
 `
 
@@ -107,6 +120,8 @@ int main() { puts("5"); }`, 1, "5", []solution.TestCaseStatus{solution.TestCaseP
 			[]solution.TestCaseStatus{solution.NonZeroExitCode, solution.TestCasePassed}},
 		{"timeout cannot be ignored", languages.CPP, cppEscapesTimeout, 1, "",
 			[]solution.TestCaseStatus{solution.TimeLimitExceeded}},
+		{"timeout works with no process slots left", languages.CPP, cppFillsProcessLimit, 2, "",
+			[]solution.TestCaseStatus{solution.TimeLimitExceeded, solution.TimeLimitExceeded}},
 		{"nothing runs on after a timeout", languages.CPP, cppLeftoverProbe, 2, "alone",
 			[]solution.TestCaseStatus{solution.TimeLimitExceeded, solution.TestCasePassed}},
 		{"endless output", languages.CPP, `#include <cstdio>

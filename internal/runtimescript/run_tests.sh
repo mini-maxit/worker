@@ -177,6 +177,9 @@ for idx in "${!inputs[@]}"; do
       bash -lc "ulimit -f ${OUTPUT_LIMIT_KB}; ulimit -Sv ${mlimit_kb}; ulimit -Hv ${hard_kb}; exec nofork ${RUN_CMD}" \
       < "$infile" > "$out" 2> "$err"
     code=$?
+    # A solution can leave the process group that timeout kills. Left running, it could use up the process limit,
+    # so this script could not start the commands below, and slow down the next test.
+    kill -KILL -1 2>/dev/null
     end_ns=$(date +%s%N)
 
     peak_kb=0
@@ -197,9 +200,6 @@ for idx in "${!inputs[@]}"; do
     # Write exit code, duration, and peak memory (KB) to exec result file
     echo "$code $duration_sec $peak_kb" > "${exec_result}"
   )
-
-  # A solution can leave the process group that timeout kills; it must not run on during the next test.
-  kill -KILL -1 2>/dev/null
 done
 
 exit 0

@@ -102,6 +102,11 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: nofork PROGRAM [ARGS...]\n");
     return 125;
   }
+  // Landlock does not cover open files, and /usr/bin/time leaves the one with the peak memory open.
+  if (syscall(__NR_close_range, STDERR_FILENO + 1, ~0U, 0) != 0) {
+    perror("nofork: cannot close files");
+    return 125;
+  }
   // Never run the program without the restrictions. Both need no_new_privs when unprivileged.
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 || enter_domain() != 0 || forbid_new_processes() != 0) {
     perror("nofork: cannot restrict the program");

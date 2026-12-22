@@ -91,7 +91,7 @@ func TestOutputLimitKB(t *testing.T) {
 		want     int64
 	}{
 		{expected: 10, want: constants.MinOutputLimitKB},
-		{expected: 4 << 20, want: 4505}, // 4 MB + 10%
+		{expected: 1 << 20, want: 3072},
 		{expected: 10 << 20, want: 10240},
 	} {
 		dir := t.TempDir()

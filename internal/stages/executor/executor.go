@@ -247,7 +247,8 @@ func buildCompileCommand(cfg CommandConfig) ([]string, error) {
 	}
 }
 
-// outputLimitKB is how much a solution may print: 10% more than the longest expected output.
+// outputLimitKB is how much a solution may print: three times the longest expected output,
+// because extra whitespace does not count as a difference.
 func outputLimitKB(cfg CommandConfig) int64 {
 	var longest int64
 	for _, tc := range cfg.TestCases {
@@ -256,7 +257,7 @@ func outputLimitKB(cfg CommandConfig) int64 {
 			longest = max(longest, info.Size())
 		}
 	}
-	return min(max(longest*11/10/1024, constants.MinOutputLimitKB), constants.MaxContainerOutputFileSize/1024)
+	return min(max(longest*3/1024, constants.MinOutputLimitKB), constants.MaxContainerOutputFileSize/1024)
 }
 
 func buildEnvironmentVariables(cfg CommandConfig) ([]string, error) {
