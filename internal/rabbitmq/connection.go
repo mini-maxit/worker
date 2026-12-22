@@ -17,23 +17,20 @@ func NewRabbitMqConnection(config *config.Config) *amqp.Connection {
 	rabbitMQURL := config.RabbitMQURL
 
 	var err error
-	var conn *amqp.Connection
-
 	for v := range constants.RabbitMQReconnectTries {
+		var conn *amqp.Connection
 		conn, err = amqp.Dial(rabbitMQURL)
 		if err != nil {
 			logger.Warnf("Failed to connect to RabbitMQ: %s", err.Error())
 			time.Sleep(2 * time.Second * time.Duration(v))
 			continue
 		}
-	}
-	if err != nil {
-		logger.Panicf("Failed to connect to RabbitMQ: %s", err)
+		logger.Info("Connection to RabbitMQ established")
+		return conn
 	}
 
-	logger.Info("Connection o RabbitMQ established")
-
-	return conn
+	logger.Panicf("Failed to connect to RabbitMQ: %s", err)
+	return nil
 }
 
 func NewRabbitMQChannel(conn *amqp.Connection) ch.Channel {

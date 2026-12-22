@@ -3,6 +3,9 @@
 package rabbitmq_test
 
 import (
+	"io"
+	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,6 +41,45 @@ func TestNewRabbitMqConnection_Success(t *testing.T) {
 
 	if conn.IsClosed() {
 		t.Fatal("connection should not be closed")
+	}
+}
+
+// It used to dial ten times and keep only the last connection.
+func TestNewRabbitMqConnection_DialsOnce(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	proxy, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxy.Close()
+	var dials atomic.Int32
+	go func() {
+		for {
+			in, err := proxy.Accept()
+			if err != nil {
+				return
+			}
+			dials.Add(1)
+			out, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", "localhost:5672")
+			if err != nil {
+				in.Close()
+				continue
+			}
+			go func() { _, _ = io.Copy(out, in); out.Close() }()
+			go func() { _, _ = io.Copy(in, out); in.Close() }()
+		}
+	}()
+
+	conn := rabbitmq.NewRabbitMqConnection(&config.Config{
+		RabbitMQURL: "amqp://guest:guest@" + proxy.Addr().String() + "/",
+	})
+	defer conn.Close()
+
+	if got := dials.Load(); got != 1 || conn.IsClosed() {
+		t.Fatalf("expected one open connection, got %d dials, closed=%v", got, conn.IsClosed())
 	}
 }
 

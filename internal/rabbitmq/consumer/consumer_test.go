@@ -242,6 +242,42 @@ func TestProcessTaskDelivery(t *testing.T) {
 		ack.expect(t, "ack")
 	})
 
+	for _, c := range []struct {
+		name     string
+		headers  amqp.Table
+		attempts int32 // counted on the copy, 0 when the task is given up
+		sendErr  error
+		want     string
+	}{
+		{name: "first crash is retried", attempts: 1, want: "ack"},
+		{name: "second crash is retried", headers: amqp.Table{"x-attempts": int32(1)}, attempts: 2, want: "ack"},
+		{name: "third crash is answered with an error", headers: amqp.Table{"x-attempts": int32(2)}, want: "ack"},
+		{name: "kept when the retry cannot be queued", attempts: 1, sendErr: errors.New("closed"), want: "requeue"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cons, _, r := newConsumer(t) // the scheduler expects no call
+			ack := &fakeAck{}
+			body := taskBody(t, "task-id")
+			if c.attempts > 0 {
+				r.EXPECT().Publish(taskQueue, amqp.Publishing{
+					ContentType:  "application/json",
+					DeliveryMode: amqp.Persistent,
+					Headers:      amqp.Table{"x-attempts": c.attempts},
+					ReplyTo:      testReplyTo,
+					Priority:     2,
+					Body:         body,
+				}).Return(c.sendErr)
+			} else {
+				r.EXPECT().PublishTaskErrorToResponseQueue(
+					constants.QueueMessageTypeTask, "task-id", testReplyTo, pkgerrors.ErrTooManyAttempts).Return(c.sendErr)
+			}
+
+			cons.ProcessTaskDelivery(amqp.Delivery{Acknowledger: ack, Body: body, ReplyTo: testReplyTo,
+				Priority: 2, Redelivered: true, Headers: c.headers})
+			ack.expect(t, c.want)
+		})
+	}
+
 	t.Run("dropped on panic", func(t *testing.T) {
 		c, s, _ := newConsumer(t)
 		ack := &fakeAck{}
