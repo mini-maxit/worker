@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/mini-maxit/worker/internal/storage"
@@ -433,4 +434,35 @@ func TestFileCache_EvictionWhenFull(t *testing.T) {
 	require.NoError(t, cache.CacheFile(loc(1), src))
 	_, found, _ = cache.GetCachedFile(loc(2))
 	assert.True(t, found, "re-caching an existing key should not evict")
+}
+
+// Run with -race: all workers share one cache.
+func TestFileCache_ConcurrentUse(t *testing.T) {
+	cacheDir := t.TempDir()
+	cache := storage.NewFileCache(cacheDir)
+	require.NoError(t, cache.InitCache())
+	src := createTestFile(t, "content")
+
+	var wg sync.WaitGroup
+	for i := range 40 {
+		wg.Go(func() {
+			loc := messages.FileLocation{Bucket: testBucketName, Path: fmt.Sprintf("file%d.txt", i%4)}
+			if err := cache.CacheFile(loc, src); err != nil {
+				t.Errorf("cache file: %v", err)
+			}
+			path, found, err := cache.GetCachedFile(loc)
+			if err != nil || !found {
+				t.Errorf("expected a hit, got %v, %v", found, err)
+			}
+			// Another worker must never see a half-written file.
+			if content, err := os.ReadFile(path); err != nil || string(content) != "content" {
+				t.Errorf("got %q, %v", content, err)
+			}
+		})
+	}
+	wg.Wait()
+
+	files, err := os.ReadDir(cacheDir)
+	require.NoError(t, err)
+	assert.Len(t, files, 4, "temporary files must not stay behind")
 }

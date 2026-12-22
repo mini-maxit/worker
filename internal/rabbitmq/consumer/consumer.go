@@ -17,6 +17,9 @@ import (
 	e "errors"
 )
 
+// attemptsHeader counts the attempts at a task that ended without an answer.
+const attemptsHeader = "x-attempts"
+
 type Consumer interface {
 	Listen()
 	ProcessMessage(msg amqp.Delivery)
@@ -161,6 +164,12 @@ func (c *consumer) ProcessTaskDelivery(msg amqp.Delivery) {
 		return
 	}
 
+	// Redelivered means the previous attempt ended without an answer, for example because it crashed the worker.
+	if msg.Redelivered {
+		c.retryTask(msg, queueMessage)
+		return
+	}
+
 	err = c.scheduler.ProcessTask(msg.ReplyTo, queueMessage.MessageID, task, func(taskErr error) {
 		if e.Is(taskErr, errors.ErrWorkerPanicked) {
 			// Redelivering would panic again, so answer with an internal error instead.
@@ -192,12 +201,37 @@ func (c *consumer) ProcessTaskDelivery(msg amqp.Delivery) {
 	c.ack(msg)
 }
 
+// retryTask puts a redelivered task back in the task queue with its attempts counted, and answers it with an
+// internal error once they run out. A classic queue does not count deliveries itself.
+func (c *consumer) retryTask(msg amqp.Delivery, queueMessage messages.QueueMessage) {
+	attempts, _ := msg.Headers[attemptsHeader].(int32)
+	attempts++
+
+	var err error
+	if attempts >= constants.MaxTaskAttempts {
+		c.logger.Errorf("Giving up on task %s after %d attempts", queueMessage.MessageID, attempts)
+		err = c.responder.PublishTaskErrorToResponseQueue(
+			queueMessage.Type, queueMessage.MessageID, msg.ReplyTo, errors.ErrTooManyAttempts)
+	} else {
+		c.logger.Warnf("Retrying task %s after %d failed attempts", queueMessage.MessageID, attempts)
+		msg.Headers = amqp.Table{attemptsHeader: attempts}
+		err = c.enqueueTask(msg)
+	}
+	if err != nil {
+		c.logger.Errorf("Failed to retry task %s: %s", queueMessage.MessageID, err)
+		c.requeue(msg)
+		return
+	}
+	c.ack(msg)
+}
+
 // enqueueTask copies a task to the task queue. The original is acknowledged afterwards on the same channel,
 // so the broker receives the copy first.
 func (c *consumer) enqueueTask(msg amqp.Delivery) error {
 	return c.responder.Publish(c.taskQueueName, amqp.Publishing{
 		ContentType:  "application/json",
 		DeliveryMode: amqp.Persistent,
+		Headers:      msg.Headers,
 		ReplyTo:      msg.ReplyTo,
 		Priority:     msg.Priority,
 		Body:         msg.Body,

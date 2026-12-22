@@ -41,6 +41,9 @@ func TestPublishErrorToResponseQueue(t *testing.T) {
 
 	mockCh.EXPECT().Publish("", responseQueue, false, false, gomock.AssignableToTypeOf(amqp.Publishing{})).Do(
 		func(_ string, _ string, _ bool, _ bool, pub amqp.Publishing) {
+			if pub.DeliveryMode != amqp.Persistent {
+				t.Fatalf("responses must survive a broker restart")
+			}
 			var resp messages.ResponseQueueMessage
 			if err := json.Unmarshal(pub.Body, &resp); err != nil {
 				t.Fatalf("failed to unmarshal response: %v", err)

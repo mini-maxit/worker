@@ -202,8 +202,9 @@ func (r *responder) publishRespondMessage(
 	}
 
 	err := r.Publish(responseQueue, amqp.Publishing{
-		ContentType: "application/json",
-		Body:        responseJSON,
+		ContentType:  "application/json",
+		DeliveryMode: amqp.Persistent, // a result must survive a broker restart
+		Body:         responseJSON,
 	})
 
 	if err != nil {

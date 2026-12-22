@@ -2,7 +2,9 @@ package verifier_test
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -41,6 +43,7 @@ func TestEvaluateAllTestCases_AllPass(t *testing.T) {
 	ver := NewVerifier([]string{})
 
 	tc := messages.TestCase{
+		Order:          1,
 		StdOutResult:   messages.FileLocation{Path: testOutputFileName},
 		ExpectedOutput: messages.FileLocation{Path: testOutputFileName}}
 
@@ -81,6 +84,7 @@ func TestEvaluateAllTestCases_OutputDifference(t *testing.T) {
 
 	ver := NewVerifier([]string{})
 	tc := messages.TestCase{
+		Order:          1,
 		StdOutResult:   messages.FileLocation{Path: testOutputFileName},
 		ExpectedOutput: messages.FileLocation{Path: testOutputFileName}}
 	res := ver.EvaluateAllTestCases(cfg, []messages.TestCase{tc}, "msg2", languages.PYTHON)
@@ -121,6 +125,7 @@ func TestEvaluateAllTestCases_TimeAndMemoryAndRuntime(t *testing.T) {
 	}
 	ver := NewVerifier([]string{})
 	tc := messages.TestCase{
+		Order:          1,
 		StdOutResult:   messages.FileLocation{Path: testOutputFileName},
 		ExpectedOutput: messages.FileLocation{Path: testOutputFileName},
 		TimeLimitMs:    5,
@@ -183,6 +188,7 @@ func setupMLETestCase(
 	}
 
 	tc := messages.TestCase{
+		Order:          1,
 		StdOutResult:   messages.FileLocation{Path: testOutputFileName},
 		ExpectedOutput: messages.FileLocation{Path: testOutputFileName},
 		MemoryLimitKB:  1000,
@@ -242,6 +248,7 @@ func TestMemoryLimitExceeded_LanguageSpecificPattern(t *testing.T) {
 
 	ver := NewVerifier([]string{})
 	tc := messages.TestCase{
+		Order:          1,
 		StdOutResult:   messages.FileLocation{Path: testOutputFileName},
 		ExpectedOutput: messages.FileLocation{Path: testOutputFileName},
 		StdErrResult:   messages.FileLocation{Path: "1.txt"},
@@ -301,6 +308,7 @@ func TestMemoryLimitExceeded_SignalVariants(t *testing.T) {
 
 			ver := NewVerifier([]string{})
 			testCase := messages.TestCase{
+				Order:          1,
 				StdOutResult:   messages.FileLocation{Path: testOutputFileName},
 				ExpectedOutput: messages.FileLocation{Path: testOutputFileName},
 				MemoryLimitKB:  1000,
@@ -340,6 +348,7 @@ func TestEvaluateAllTestCases_CommandNotFound(t *testing.T) {
 	}
 	ver := NewVerifier([]string{})
 	tc := messages.TestCase{
+		Order:          1,
 		StdOutResult:   messages.FileLocation{Path: testOutputFileName},
 		ExpectedOutput: messages.FileLocation{Path: testOutputFileName},
 		MemoryLimitKB:  1024,
@@ -391,6 +400,7 @@ func TestEvaluateAllTestCases_CompareOutputFailure(t *testing.T) {
 	ver := NewVerifier([]string{})
 
 	tc := messages.TestCase{
+		Order:          1,
 		StdOutResult:   messages.FileLocation{Path: testOutputFileName},
 		ExpectedOutput: messages.FileLocation{Path: "nonexistent.txt"}} // File doesn't exist
 
@@ -436,6 +446,7 @@ func TestEvaluateAllTestCases_MissingExecResult(t *testing.T) {
 	}
 	ver := NewVerifier([]string{})
 	tc := messages.TestCase{
+		Order:          1,
 		StdOutResult:   messages.FileLocation{Path: testOutputFileName},
 		ExpectedOutput: messages.FileLocation{Path: testOutputFileName}}
 	res := ver.EvaluateAllTestCases(cfg, []messages.TestCase{tc}, "msg6", languages.PYTHON)
@@ -471,6 +482,7 @@ func TestEvaluateAllTestCases_WithFlags_IgnoreWhitespace(t *testing.T) {
 	// without flags -> should detect difference
 	verNoFlags := NewVerifier([]string{})
 	tc := messages.TestCase{
+		Order:          1,
 		StdOutResult:   messages.FileLocation{Path: testOutputFileName},
 		ExpectedOutput: messages.FileLocation{Path: testOutputFileName}}
 	res := verNoFlags.EvaluateAllTestCases(cfg, []messages.TestCase{tc}, "msg-flags-1", languages.PYTHON)
@@ -539,12 +551,16 @@ func TestEvaluateAllTestCases_MultipleStatuses(t *testing.T) {
 	ver := NewVerifier([]string{})
 
 	tcs := []messages.TestCase{
-		{StdOutResult: messages.FileLocation{Path: "t1.txt"}, ExpectedOutput: messages.FileLocation{Path: "t1.txt"}},
-		{StdOutResult: messages.FileLocation{Path: "t2.txt"}, ExpectedOutput: messages.FileLocation{Path: "t2.txt"}},
-		{StdOutResult: messages.FileLocation{Path: "t3.txt"}, ExpectedOutput: messages.FileLocation{Path: "t3.txt"}},
-		{StdOutResult: messages.FileLocation{Path: "t4.txt"},
+		{Order: 1, StdOutResult: messages.FileLocation{Path: "t1.txt"},
+			ExpectedOutput: messages.FileLocation{Path: "t1.txt"}},
+		{Order: 2, StdOutResult: messages.FileLocation{Path: "t2.txt"},
+			ExpectedOutput: messages.FileLocation{Path: "t2.txt"}},
+		{Order: 3, StdOutResult: messages.FileLocation{Path: "t3.txt"},
+			ExpectedOutput: messages.FileLocation{Path: "t3.txt"}},
+		{Order: 4, StdOutResult: messages.FileLocation{Path: "t4.txt"},
 			ExpectedOutput: messages.FileLocation{Path: "t4.txt"}, MemoryLimitKB: 200},
-		{StdOutResult: messages.FileLocation{Path: "t5.txt"}, ExpectedOutput: messages.FileLocation{Path: "t5.txt"}},
+		{Order: 5, StdOutResult: messages.FileLocation{Path: "t5.txt"},
+			ExpectedOutput: messages.FileLocation{Path: "t5.txt"}},
 	}
 
 	res := ver.EvaluateAllTestCases(cfg, tcs, "msg-multi", languages.PYTHON)
@@ -586,5 +602,82 @@ func TestEvaluateAllTestCases_MultipleStatuses(t *testing.T) {
 	expectedMsg := fmt.Sprintf("1. %s, 2. %s, 3. %s, 4. %s, 5. %s.", msgs[0], msgs[1], msgs[2], msgs[3], msgs[4])
 	if res.Message != expectedMsg {
 		t.Fatalf("expected message %q, got %q", expectedMsg, res.Message)
+	}
+}
+
+// After a limit edit the backend sent [2 3 4 1]; results must follow each test's order, not its position.
+func TestEvaluateAllTestCases_ShuffledOrder(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &packager.TaskDirConfig{
+		UserOutputDirPath:     filepath.Join(dir, "userOut"),
+		OutputDirPath:         filepath.Join(dir, "expected"),
+		UserDiffDirPath:       filepath.Join(dir, "userDiff"),
+		UserErrorDirPath:      filepath.Join(dir, "userErr"),
+		UserExecResultDirPath: filepath.Join(dir, "execRes"),
+	}
+	for _, path := range []string{cfg.UserDiffDirPath, cfg.UserErrorDirPath} {
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, execResult := range map[string]string{"1": "3 0.1 0\n", "2": "0 0.2 0\n", "3": "153 0.3 0\n"} {
+		tests.WriteFile(t, cfg.UserOutputDirPath, name, "same\n")
+		tests.WriteFile(t, cfg.OutputDirPath, name, "same\n")
+		tests.WriteFile(t, cfg.UserExecResultDirPath, name+"."+constants.ExecutionResultFileExt, execResult)
+	}
+	testCase := func(order int) messages.TestCase {
+		file := messages.FileLocation{Path: strconv.Itoa(order)}
+		return messages.TestCase{Order: order, StdOutResult: file, ExpectedOutput: file, DiffResult: file, StdErrResult: file}
+	}
+
+	res := NewVerifier(nil).EvaluateAllTestCases(cfg,
+		[]messages.TestCase{testCase(2), testCase(3), testCase(1)}, "shuffled", languages.CPP)
+
+	want := map[int]solution.TestCaseStatus{
+		1: solution.NonZeroExitCode, 2: solution.TestCasePassed, 3: solution.OutputDifference,
+	}
+	if len(res.TestResults) != len(want) {
+		t.Fatalf("expected %d results, got %+v", len(want), res)
+	}
+	for _, r := range res.TestResults {
+		if r.StatusCode != want[r.Order] {
+			t.Errorf("test %d: expected status %v, got %v", r.Order, want[r.Order], r.StatusCode)
+		}
+	}
+	wantMessage := "2. solution executed successfully, 3. output difference, 1. solution returned non-zero exit code."
+	if res.Message != wantMessage {
+		t.Errorf("expected message %q, got %q", wantMessage, res.Message)
+	}
+}
+
+// A diff holds both outputs, so it can be too large for the storage even if each output fits.
+func TestEvaluateAllTestCases_LargeDiffIsCut(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &packager.TaskDirConfig{
+		UserOutputDirPath:     filepath.Join(dir, "userOut"),
+		OutputDirPath:         filepath.Join(dir, "expected"),
+		UserDiffDirPath:       filepath.Join(dir, "userDiff"),
+		UserErrorDirPath:      filepath.Join(dir, "userErr"),
+		UserExecResultDirPath: filepath.Join(dir, "execRes"),
+	}
+	for _, path := range []string{cfg.UserDiffDirPath, cfg.UserErrorDirPath} {
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tests.WriteFile(t, cfg.UserOutputDirPath, "1", strings.Repeat(strings.Repeat("a", 1023)+"\n", 8<<10))
+	tests.WriteFile(t, cfg.OutputDirPath, "1", strings.Repeat(strings.Repeat("b", 1023)+"\n", 8<<10))
+	tests.WriteFile(t, cfg.UserExecResultDirPath, "1."+constants.ExecutionResultFileExt, "0 0.1 0\n")
+	file := messages.FileLocation{Path: "1"}
+
+	res := NewVerifier(nil).EvaluateAllTestCases(cfg, []messages.TestCase{
+		{Order: 1, StdOutResult: file, ExpectedOutput: file, DiffResult: file, StdErrResult: file}}, "large", languages.CPP)
+
+	if res.TestResults[0].StatusCode != solution.OutputDifference {
+		t.Fatalf("expected output difference, got %+v", res.TestResults[0])
+	}
+	info, err := os.Stat(filepath.Join(cfg.UserDiffDirPath, "1"))
+	if err != nil || info.Size() != constants.MaxContainerOutputFileSize {
+		t.Fatalf("expected a diff of exactly %d bytes, got %v, %v", constants.MaxContainerOutputFileSize, info, err)
 	}
 }

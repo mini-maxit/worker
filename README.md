@@ -431,12 +431,10 @@ Submissions run in the `ghcr.io/mini-maxit/runtime-*` images. The worker pulls t
 - Images are tagged `script-<hash of run_tests.sh and nofork/nofork.c in internal/runtimescript>`, so a worker only runs images built with its own copies. Only the current tag is rebuilt, so a worker that is behind gets no more fixes.
 - `runtime-images.yaml` publishes them from `master` when one of those files or a Dockerfile changes, and weekly for security fixes. Other branches only publish `sha-<commit>` tags.
 - After changing one of those files, wait for that workflow to finish before deploying the new worker.
-- To try an unpublished script locally, build the image under the tag the worker will ask for:
+- To try an unpublished script locally, build the images from your checkout, with the Python versions you need:
 
 ```bash
-cp internal/runtimescript/run_tests.sh internal/runtimescript/nofork/nofork.c internal/stages/executor/cpp/
-tag="script-$(cat internal/runtimescript/run_tests.sh internal/runtimescript/nofork/nofork.c | shasum -a 256 | cut -c1-12)"
-docker build -t "ghcr.io/mini-maxit/runtime-cpp:$tag" internal/stages/executor/cpp
+./tests/build-images.sh 3.12
 ```
 
 ### Solutions run as a single process
