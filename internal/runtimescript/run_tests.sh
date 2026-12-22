@@ -3,6 +3,12 @@
 set -o pipefail
 shopt -s nullglob
 
+# Leftover solutions are killed with `kill -1`, which reaches every process of the user outside a container.
+if (( $$ != 1 )); then
+  echo "ERROR: this script must be the main process of a container" >&2
+  exit 1
+fi
+
 # sanity checks for required env vars
 if [[ -z "${RUN_CMD:-}" ]]; then
   echo "ERROR: RUN_CMD must be set" >&2
@@ -26,6 +32,11 @@ fi
 
 if [[ -z "${USER_ERROR_FILES:-}" ]]; then
   echo "ERROR: USER_ERROR_FILES must be set" >&2
+  exit 1
+fi
+
+if [[ -z "${OUTPUT_LIMIT_KB:-}" ]]; then
+  echo "ERROR: OUTPUT_LIMIT_KB must be set" >&2
   exit 1
 fi
 
@@ -71,6 +82,9 @@ if [[ "${REQUIRES_COMPILATION:-}" == "true" && ! -f "$compiled_marker" ]]; then
     # Same as above with
     exit 0
   fi
+
+  # The worker takes anything in this file for a compilation error, and the compiler also writes warnings there.
+  : > "${COMPILE_ERR_FILE}"
 
   # Make executable if needed
   chmod +x "${EXEC_FILE}" 2>/dev/null || true
@@ -156,10 +170,11 @@ for idx in "${!inputs[@]}"; do
     # Run the command with timeout and track peak memory usage
     hard_kb=$(( mlimit_kb + mlimit_kb / 10 ))
 
+    # KILL, because a solution can ignore TERM.
     start_ns=$(date +%s%N)
-    timeout --preserve-status "${tlimit_s}s" \
+    timeout --signal=KILL "${tlimit_s}s" \
       /usr/bin/time -q -f "%M" -o "$peak_mem_file" \
-      bash -lc "ulimit -Sv ${mlimit_kb}; ulimit -Hv ${hard_kb}; exec nofork ${RUN_CMD}" \
+      bash -lc "ulimit -f ${OUTPUT_LIMIT_KB}; ulimit -Sv ${mlimit_kb}; ulimit -Hv ${hard_kb}; exec nofork ${RUN_CMD}" \
       < "$infile" > "$out" 2> "$err"
     code=$?
     end_ns=$(date +%s%N)
@@ -171,10 +186,20 @@ for idx in "${!inputs[@]}"; do
     rm -f "$peak_mem_file"
 
     duration_ns=$((end_ns - start_ns))
+    if (( code == 137 && duration_ns >= tlimit_ms * 1000000 )); then
+      code=143 # constants.ExitCodeTimeLimitExceeded
+    elif (( $(stat -c %s "$out") >= OUTPUT_LIMIT_KB * 1024 || $(stat -c %s "$err") >= OUTPUT_LIMIT_KB * 1024 )); then
+      # Some languages ignore the signal that ulimit -f sends and exit with a code of their own.
+      code=153 # constants.ExitCodeOutputTooLong
+    fi
     duration_sec=$(awk "BEGIN {printf \"%.6f\", ${duration_ns}/1000000000}")
 
     # Write exit code, duration, and peak memory (KB) to exec result file
     echo "$code $duration_sec $peak_kb" > "${exec_result}"
   )
 
+  # A solution can leave the process group that timeout kills; it must not run on during the next test.
+  kill -KILL -1 2>/dev/null
 done
+
+exit 0

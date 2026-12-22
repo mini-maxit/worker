@@ -1,8 +1,11 @@
 // nofork PROGRAM [ARGS...] runs a solution as a single process. Threads stay allowed.
 //
 // `ulimit -v` limits one process, so with only one it limits the memory of the whole solution.
-// The program also cannot trace or signal processes outside it, such as those of the test script.
+// The program also cannot trace or signal processes outside it, such as those of the test script, or change any file
+// but its own stdout and stderr, so it cannot touch the results of other tests.
+#define _GNU_SOURCE // O_PATH
 #include <errno.h>
+#include <fcntl.h>
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/landlock.h>
@@ -27,16 +30,37 @@
 // Returns action when the loaded syscall number is nr.
 #define ON_SYSCALL(nr, action) BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (nr), 0, 1), RETURN(action)
 
+// Allows writing to the open file fd under the ruleset.
+static int allow_writing(int ruleset, int fd, __u64 access) {
+  struct landlock_path_beneath_attr rule = {.allowed_access = access, .parent_fd = fd};
+  if (syscall(__NR_landlock_add_rule, ruleset, LANDLOCK_RULE_PATH_BENEATH, &rule, 0) == 0) return 0;
+  return errno == EBADFD ? 0 : -1; // pipes and sockets have no path, so the ruleset does not cover them
+}
+
 // Puts the process in its own Landlock domain, which cannot trace or write the memory of processes outside it.
 static int enter_domain(void) {
-  // A ruleset must restrict something, and solutions have no use for creating block devices.
-  struct landlock_ruleset_attr rules = {.handled_access_fs = LANDLOCK_ACCESS_FS_MAKE_BLOCK};
+  int abi = syscall(__NR_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
+  __u64 write_access = LANDLOCK_ACCESS_FS_WRITE_FILE;
+  // Truncating can be restricted from ABI 3 (Linux 6.2).
+  if (abi >= 3) write_access |= LANDLOCK_ACCESS_FS_TRUNCATE;
+
+  // Moving files between directories needs no mention: every ruleset forbids it.
+  struct landlock_ruleset_attr rules = {
+      .handled_access_fs = write_access | LANDLOCK_ACCESS_FS_REMOVE_DIR | LANDLOCK_ACCESS_FS_REMOVE_FILE |
+                           LANDLOCK_ACCESS_FS_MAKE_CHAR | LANDLOCK_ACCESS_FS_MAKE_DIR | LANDLOCK_ACCESS_FS_MAKE_REG |
+                           LANDLOCK_ACCESS_FS_MAKE_SOCK | LANDLOCK_ACCESS_FS_MAKE_FIFO |
+                           LANDLOCK_ACCESS_FS_MAKE_BLOCK | LANDLOCK_ACCESS_FS_MAKE_SYM};
   // Signals can be confined to the domain from ABI 6 (Linux 6.12).
-  if (syscall(__NR_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION) >= 6)
-    rules.scoped = LANDLOCK_SCOPE_SIGNAL;
+  if (abi >= 6) rules.scoped = LANDLOCK_SCOPE_SIGNAL;
 
   int ruleset = syscall(__NR_landlock_create_ruleset, &rules, sizeof(rules), 0);
-  if (ruleset < 0 || syscall(__NR_landlock_restrict_self, ruleset, 0) != 0) return -1;
+  int null = open("/dev/null", O_PATH | O_CLOEXEC);
+  if (ruleset < 0 || null < 0) return -1;
+  // Programs may open /dev/stdout and /dev/stderr by name.
+  if (allow_writing(ruleset, null, write_access) != 0 || allow_writing(ruleset, STDOUT_FILENO, write_access) != 0 ||
+      allow_writing(ruleset, STDERR_FILENO, write_access) != 0)
+    return -1;
+  if (syscall(__NR_landlock_restrict_self, ruleset, 0) != 0) return -1;
   return close(ruleset);
 }
 

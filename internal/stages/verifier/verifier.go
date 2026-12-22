@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/mini-maxit/worker/internal/logger"
 	"github.com/mini-maxit/worker/internal/stages/executor"
@@ -53,7 +54,8 @@ func (v *verifier) compareOutput(outputPath, expectedFilePath, diffPath, errorPa
 	args := append([]string{}, v.flags...)
 
 	args = append(args, outputPath, expectedFilePath)
-	ctx := context.Background() // TODO: use a timeout context
+	ctx, cancel := context.WithTimeout(context.Background(), constants.VerifierDiffTimeoutSeconds*time.Second)
+	defer cancel()
 	diffCmd := exec.CommandContext(ctx, "diff", args...)
 
 	diffCmdOutput, err := os.OpenFile(diffPath, os.O_CREATE|os.O_WRONLY, 0644)
@@ -71,13 +73,17 @@ func (v *verifier) compareOutput(outputPath, expectedFilePath, diffPath, errorPa
 	diffCmd.Stdout = diffCmdOutput
 	diffCmd.Stderr = diffCmdStdErr
 	err = diffCmd.Run()
+	if ctx.Err() != nil {
+		// Comparing equal files is fast, only working out many differences takes this long.
+		return false, limitFileSize(diffPath, constants.MaxContainerOutputFileSize)
+	}
 	var diffExitCode int
 	if diffCmd.ProcessState != nil {
 		diffExitCode = diffCmd.ProcessState.ExitCode()
 	}
 	if err != nil {
 		if diffCmd.ProcessState != nil && diffExitCode == constants.ExitCodeDifference {
-			return false, nil
+			return false, limitFileSize(diffPath, constants.MaxContainerOutputFileSize)
 		}
 		if diffCmd.ProcessState == nil {
 			return false, fmt.Errorf("error running diff command: %w (process state unavailable)", err)
@@ -89,6 +95,15 @@ func (v *verifier) compareOutput(outputPath, expectedFilePath, diffPath, errorPa
 	}
 
 	return true, nil
+}
+
+// limitFileSize cuts a file down to maxSize. A diff can be larger than the outputs, and too large to upload.
+func limitFileSize(path string, maxSize int64) error {
+	info, err := os.Stat(path)
+	if err != nil || info.Size() <= maxSize {
+		return err
+	}
+	return os.Truncate(path, maxSize)
 }
 
 func (v *verifier) EvaluateAllTestCases(
@@ -103,7 +118,7 @@ func (v *verifier) EvaluateAllTestCases(
 	solutionStatuses := make([]solution.ResultStatus, numberOfTest)
 	solutionMessages := make([]string, numberOfTest)
 
-	execResults, err := v.readExecutionResultFiles(dirConfig.UserExecResultDirPath, numberOfTest)
+	execResults, err := v.readExecutionResultFiles(dirConfig.UserExecResultDirPath, testCases)
 	if err != nil {
 		v.logger.Errorf("Error reading execution result file [MsgID: %s]: %s", messageID, err.Error())
 		return solution.Result{
@@ -137,12 +152,12 @@ func (v *verifier) EvaluateAllTestCases(
 			execResults[i],
 			testCases[i].TimeLimitMs,
 			testCases[i].MemoryLimitKB,
-			(i + 1),
+			tc.Order,
 			langType,
 		)
 	}
 
-	finalMessage, finalStatus := v.constructFinalMessage(solutionStatuses, solutionMessages)
+	finalMessage, finalStatus := v.constructFinalMessage(testCases, solutionStatuses, solutionMessages)
 
 	v.logger.Infof("Evaluation completed [MsgID: %s]: %s", messageID, finalMessage)
 
@@ -154,8 +169,9 @@ func (v *verifier) EvaluateAllTestCases(
 }
 
 func (v *verifier) constructFinalMessage(
+	testCases []messages.TestCase,
 	statuses []solution.ResultStatus,
-	messages []string,
+	testMessages []string,
 ) (string, solution.ResultStatus) {
 	var finalMessage string
 	finalStatus := solution.Success
@@ -170,11 +186,11 @@ func (v *verifier) constructFinalMessage(
 		finalMessage = constants.SolutionMessageSuccess
 	} else {
 		var b strings.Builder
-		for i, message := range messages {
+		for i, message := range testMessages {
 			if i != 0 {
 				b.WriteString(", ")
 			}
-			fmt.Fprintf(&b, "%d. %s", i+1, message)
+			fmt.Fprintf(&b, "%d. %s", testCases[i].Order, message)
 		}
 		b.WriteString(".")
 		finalMessage = b.String()
@@ -184,11 +200,11 @@ func (v *verifier) constructFinalMessage(
 
 func (v *verifier) readExecutionResultFiles(
 	execResultDirPath string,
-	numberOfTest int,
+	testCases []messages.TestCase,
 ) ([]*executor.ExecutionResult, error) {
-	results := make([]*executor.ExecutionResult, numberOfTest)
-	for i := range results {
-		filePath := filepath.Join(execResultDirPath, fmt.Sprintf("%d.%s", i+1, constants.ExecutionResultFileExt))
+	results := make([]*executor.ExecutionResult, len(testCases))
+	for i, tc := range testCases {
+		filePath := filepath.Join(execResultDirPath, fmt.Sprintf("%d.%s", tc.Order, constants.ExecutionResultFileExt))
 		file, err := os.Open(filePath)
 		if err != nil {
 			v.logger.Errorf("Failed to open execution result file %s: %s", filePath, err)
@@ -278,6 +294,17 @@ func (v *verifier) evaluateTestCase(
 			ErrorMessage:  message,
 			Order:         testCaseIdx,
 		}, solution.TestFailed, constants.SolutionMessageTimeout
+
+	case constants.ExitCodeOutputTooLong:
+		return solution.TestResult{
+			Passed:        false,
+			ExecutionTime: execResult.ExecTime,
+			PeakMem:       execResult.PeakMem,
+			StatusCode:    solution.OutputDifference,
+			ExitCode:      execResult.ExitCode,
+			ErrorMessage:  constants.TestCaseMessageOutputTooLong,
+			Order:         testCaseIdx,
+		}, solution.TestFailed, constants.SolutionMessageOutputDifference
 
 	case constants.ExitCodeCommandNotFound:
 		message := fmt.Sprintf(

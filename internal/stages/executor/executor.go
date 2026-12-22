@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"time"
 
@@ -65,8 +66,6 @@ func (d *executor) ExecuteCommand(
 	cfg CommandConfig,
 ) error {
 	d.logger.Infof("Starting execution  [MsgID: %s]", cfg.MessageID)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(d.maxRunTimeSec)*time.Second)
-	defer cancel()
 
 	env, err := buildEnvironmentVariables(cfg)
 	if err != nil {
@@ -89,9 +88,13 @@ func (d *executor) ExecuteCommand(
 
 	hostCfg := buildHostConfig(cfg.TestCases, cfg.RequiresCompiling)
 
-	if err := d.docker.EnsureImage(ctx, dockerImage); err != nil {
+	if err := d.ensureImage(dockerImage); err != nil {
 		return err
 	}
+
+	// Starts after the pull, so a slow download does not use up the time meant for the tests.
+	ctx, cancel := context.WithTimeout(context.Background(), d.runTimeout(cfg.TestCases))
+	defer cancel()
 
 	containerName := SanitizeContainerName(cfg.MessageID)
 	containerID, err := d.docker.CreateContainer(ctx, containerCfg, hostCfg, containerName)
@@ -156,10 +159,27 @@ func (d *executor) ExecuteCommand(
 	return nil
 }
 
+func (d *executor) ensureImage(dockerImage string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), constants.RuntimeImagePullTimeoutMinutes*time.Minute)
+	defer cancel()
+	return d.docker.EnsureImage(ctx, dockerImage)
+}
+
+// runTimeout is how long the container may take in total. It leaves every test its full time limit, so it only
+// ends runs that are stuck.
+func (d *executor) runTimeout(testCases []messages.TestCase) time.Duration {
+	timeout := time.Duration(d.maxRunTimeSec) * time.Second
+	for _, tc := range testCases {
+		timeout += time.Duration(tc.TimeLimitMs+constants.TestOverheadMs) * time.Millisecond
+	}
+	return timeout
+}
+
 // runContainer runs the test script. A compiled solution takes two runs of the same container:
 // the first compiles under the compile memory floor, the second runs the tests under their own limit.
 func (d *executor) runContainer(ctx context.Context, containerID string, cfg CommandConfig) error {
-	exitCode, err := d.startAndWait(ctx, containerID)
+	timeout := d.runTimeout(cfg.TestCases)
+	exitCode, err := d.startAndWait(ctx, containerID, timeout)
 	if err != nil {
 		return err
 	}
@@ -168,7 +188,7 @@ func (d *executor) runContainer(ctx context.Context, containerID string, cfg Com
 		if err := d.docker.SetContainerMemory(ctx, containerID, testMemoryBytes(cfg.TestCases)); err != nil {
 			return err
 		}
-		exitCode, err = d.startAndWait(ctx, containerID)
+		exitCode, err = d.startAndWait(ctx, containerID, timeout)
 		if err != nil {
 			return err
 		}
@@ -181,12 +201,11 @@ func (d *executor) runContainer(ctx context.Context, containerID string, cfg Com
 	return nil
 }
 
-func (d *executor) startAndWait(ctx context.Context, containerID string) (int64, error) {
+func (d *executor) startAndWait(ctx context.Context, containerID string, timeout time.Duration) (int64, error) {
 	if err := d.docker.StartContainer(ctx, containerID); err != nil {
 		return -1, err
 	}
 
-	timeout := time.Duration(d.maxRunTimeSec) * time.Second
 	exitCode, err := d.docker.WaitContainer(ctx, containerID, timeout)
 	if err != nil {
 		if errors.Is(err, customErr.ErrContainerTimeout) {
@@ -226,6 +245,18 @@ func buildCompileCommand(cfg CommandConfig) ([]string, error) {
 	default:
 		return []string{}, nil
 	}
+}
+
+// outputLimitKB is how much a solution may print: 10% more than the longest expected output.
+func outputLimitKB(cfg CommandConfig) int64 {
+	var longest int64
+	for _, tc := range cfg.TestCases {
+		path := filepath.Join(cfg.DirConfig.OutputDirPath, filepath.Base(tc.ExpectedOutput.Path))
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			longest = max(longest, info.Size())
+		}
+	}
+	return min(max(longest*11/10/1024, constants.MinOutputLimitKB), constants.MaxContainerOutputFileSize/1024)
 }
 
 func buildEnvironmentVariables(cfg CommandConfig) ([]string, error) {
@@ -271,6 +302,7 @@ func buildEnvironmentVariables(cfg CommandConfig) ([]string, error) {
 		"RUN_CMD=" + utils.ShellQuoteSlice(runCmd),
 		"TIME_LIMITS_MS=" + utils.ShellQuoteSlice(timeEnv),
 		"MEM_LIMITS_KB=" + utils.ShellQuoteSlice(memEnv),
+		"OUTPUT_LIMIT_KB=" + strconv.FormatInt(outputLimitKB(cfg), 10),
 		"INPUT_FILES=" + utils.ShellQuoteSlice(inputFilePaths),
 		"USER_OUTPUT_FILES=" + utils.ShellQuoteSlice(userOutputFilePaths),
 		"USER_ERROR_FILES=" + utils.ShellQuoteSlice(userErrorFilePaths),

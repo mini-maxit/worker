@@ -1,10 +1,14 @@
 package executor
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mini-maxit/worker/internal/stages/packager"
+	"github.com/mini-maxit/worker/pkg/constants"
 	customErr "github.com/mini-maxit/worker/pkg/errors"
 	"github.com/mini-maxit/worker/pkg/languages"
 	"github.com/mini-maxit/worker/pkg/messages"
@@ -70,4 +74,34 @@ func TestBuildEnvironmentVariables_Errors(t *testing.T) {
 	cfg.DirConfig.UserExecFilePath = "/pkg/bad;name"
 	_, err = buildEnvironmentVariables(cfg)
 	require.Error(t, err, "unsafe executable name is rejected")
+}
+
+func TestRunTimeout_LeavesEveryTestItsLimit(t *testing.T) {
+	testCases := make([]messages.TestCase, 20)
+	for i := range testCases {
+		testCases[i].TimeLimitMs = 5000
+	}
+	timeout := (&executor{maxRunTimeSec: constants.ContainerMaxRunTime}).runTimeout(testCases)
+	assert.Equal(t, 140*time.Second, timeout) // 30 s + 20 * (5 s + 0.5 s)
+}
+
+func TestOutputLimitKB(t *testing.T) {
+	for _, c := range []struct {
+		expected int64
+		want     int64
+	}{
+		{expected: 10, want: constants.MinOutputLimitKB},
+		{expected: 4 << 20, want: 4505}, // 4 MB + 10%
+		{expected: 10 << 20, want: 10240},
+	} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "1.out")
+		require.NoError(t, os.WriteFile(path, nil, 0o600))
+		require.NoError(t, os.Truncate(path, c.expected))
+
+		assert.Equal(t, c.want, outputLimitKB(CommandConfig{
+			DirConfig: &packager.TaskDirConfig{OutputDirPath: dir},
+			TestCases: []messages.TestCase{{ExpectedOutput: messages.FileLocation{Path: "task/1/1.out"}}},
+		}))
+	}
 }
