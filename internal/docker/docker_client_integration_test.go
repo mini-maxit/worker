@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -106,7 +107,10 @@ func TestEnsureImage_PullImage(t *testing.T) {
 	}
 
 	ensureTestLanguagesSetup(t)
-	removeImageIfExists(t, testImageName)
+	// The tag of a changed runtime script is published only after a merge; latest always exists.
+	repository, _, _ := strings.Cut(testImageName, ":")
+	published := repository + ":latest"
+	removeImageIfExists(t, published)
 
 	dc, err := docker.NewDockerClient()
 	if err != nil {
@@ -116,12 +120,12 @@ func TestEnsureImage_PullImage(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	err = dc.EnsureImage(ctx, testImageName)
+	err = dc.EnsureImage(ctx, published)
 	if err != nil {
 		t.Fatalf("failed to ensure image: %v", err)
 	}
 
-	verifyImageExists(t, testImageName)
+	verifyImageExists(t, published)
 }
 
 // TestEnsureImage_AllSupportedLanguages tests pulling all supported language runtime images.
